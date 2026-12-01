@@ -1,0 +1,63 @@
+{
+  "name": "openchamber-visualizations",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.8.2"
+    },
+    "id": "visualizations",
+    "name": "Visualizations",
+    "icon": "line-chart",
+    "contributes": {
+      "blocks": [
+        {
+          "name": "Plot",
+          "description": "A chart of data: kind line|bar|area, data JSON {labels:[...], series:[{name,values:[...]}]}, options JSON {title,unit}",
+          "args": ["kind", "data", "options"],
+          "entry": "blocks/plot.html",
+          "height": 260,
+          "answers": false
+        },
+        {
+          "name": "Diagram",
+          "description": "A boxes-and-arrows diagram: nodes {id,label,sub,kind,emphasized}, edges {from,to,label,muted}, direction row|column",
+          "args": ["spec"],
+          "entry": "blocks/diagram.html",
+          "height": 220,
+          "answers": false
+        },
+        {
+          "name": "Sim",
+          "description": "An interactive simulation: kind cosine|spirograph|compound-interest, params JSON seeds sliders, controls recompute live",
+          "args": ["kind", "params"],
+          "entry": "blocks/sim.html",
+          "height": 300,
+          "answers": false
+        }
+      ],
+      "skills": "skills"
+    }
+  },
+  "scripts": {
+    "build": "bun run build:plot && bun run build:diagram && bun run build:sim",
+    "build:plot": "bunx openchamber-guest-bundle blocks/plot.ts blocks/plot.js",
+    "build:diagram": "bunx openchamber-guest-bundle blocks/diagram.ts blocks/diagram.js",
+    "build:sim": "bunx openchamber-guest-bundle blocks/sim.ts blocks/sim.js",
+    "check": "bunx openchamber-guest-check",
+    "test": "bun test",
+    "typecheck": "bunx tsc --noEmit"
+  },
+  "dependencies": {
+    "@openchamber/sdk": "2.8.2"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "happy-dom": "^21.0.4"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
+  }
+}
