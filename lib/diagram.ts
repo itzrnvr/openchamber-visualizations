@@ -66,7 +66,7 @@ function drawDiagram(root: HTMLElement, model: DiagramModel): void {
     drawArrowHead(chart, arrow, opacity);
 
     if (arrow.label) {
-      const labelY = arrow.labelAbove ? 11 : arrow.midY;
+      const labelY = arrow.labelAbove ? arrow.midY - 13 : arrow.midY;
       const label = svg('text', {
         x: arrow.midX,
         y: labelY + 3.3,

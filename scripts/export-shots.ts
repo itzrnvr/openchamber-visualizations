@@ -18,17 +18,31 @@ const body = document.body;
 
 const { renderDiagram } = await import('../lib/diagram');
 const { renderPlot } = await import('../lib/plot');
-const { renderSim } = await import('../lib/sim');
+
+const story = {
+  direction: 'row',
+  nodes: [
+    { id: 'agent', label: 'Agent writes block', sub: 'valid intent', kind: 'neutral' },
+    { id: 'paren', label: 'One ) missing', sub: 'the cascade begins', kind: 'danger' },
+    { id: 'fix', label: 'closeDanglingCalls', sub: 'PR #7971', kind: 'transform', emphasized: true },
+    { id: 'hint', label: 'Hint card', sub: 'one clear error', kind: 'success' },
+  ],
+  edges: [
+    { from: 'agent', to: 'paren', label: 'one char off', muted: true },
+    { from: 'paren', to: 'fix', label: 'diagnosed' },
+    { from: 'fix', to: 'hint', label: 'ships' },
+  ],
+};
 
 const palette = {
   direction: 'row',
   nodes: [
-    { id: 'base', label: 'Neutral', sub: 'baseline, original state', kind: 'neutral' },
-    { id: 'mech', label: 'Transform', sub: 'mechanism, improvement', kind: 'transform', emphasized: true },
-    { id: 'alt', label: 'Alt', sub: 'alternative path', kind: 'alt' },
-    { id: 'ok', label: 'Success', sub: 'correct outcome', kind: 'success' },
-    { id: 'warn', label: 'Warning', sub: 'uncertainty, unstable', kind: 'warning' },
-    { id: 'bad', label: 'Danger', sub: 'error, incorrect', kind: 'danger' },
+    { id: 'base', label: 'Neutral', sub: 'baseline', kind: 'neutral' },
+    { id: 'mech', label: 'Transform', sub: 'the mechanism', kind: 'transform', emphasized: true },
+    { id: 'alt', label: 'Alt', sub: 'alternative', kind: 'alt' },
+    { id: 'ok', label: 'Success', sub: 'the outcome', kind: 'success' },
+    { id: 'warn', label: 'Warning', sub: 'uncertainty', kind: 'warning' },
+    { id: 'bad', label: 'Danger', sub: 'wrong turn', kind: 'danger' },
   ],
   edges: [
     { from: 'base', to: 'mech' },
@@ -38,8 +52,11 @@ const palette = {
   ],
 };
 
+const WIDTH = 960;
+
 const parts = [
-  { id: 'diagram', render: (mount: HTMLElement) => renderDiagram(mount, { spec: JSON.stringify(palette) }) },
+  { id: 'story', render: (mount: HTMLElement) => renderDiagram(mount, { spec: JSON.stringify(story) }) },
+  { id: 'palette', render: (mount: HTMLElement) => renderDiagram(mount, { spec: JSON.stringify(palette) }) },
   {
     id: 'plot',
     render: (mount: HTMLElement) => renderPlot(mount, {
@@ -54,10 +71,6 @@ const parts = [
       options: JSON.stringify({ title: 'Harness runs per day' }),
     }),
   },
-  {
-    id: 'sim',
-    render: (mount: HTMLElement) => renderSim(mount, { kind: 'spirograph', params: '{"ring":93,"rolling":36,"pen":88,"speed":60}' }),
-  },
 ];
 
 for (const part of parts) {
@@ -65,6 +78,7 @@ for (const part of parts) {
   body.innerHTML = '';
   const mount = document.createElement('div');
   mount.setAttribute('style', 'padding:28px;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif;');
+  Object.defineProperty(mount, 'clientWidth', { get: () => WIDTH });
   body.append(mount);
   part.render(mount);
   const head = [...document.head.childNodes].map((node) => node.toString()).join('');

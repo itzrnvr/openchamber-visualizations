@@ -2,9 +2,9 @@
 
 ChatGPT-style interactive visualizations, drawn **inline inside chat replies** — a `Plot`, a `Diagram`, and a live `Sim`, each a sandboxed openui-lang block your agent can call in any session.
 
-![The six semantic kinds, light theme](docs/images/diagram-light.png)
+![Diagram blocks, light theme](docs/images/story-light.png)
 
-The agent emits a short, declarative call — `Plot("bar", data, options)`, `Diagram(spec)`, `Sim("spirograph", params)` — and the extension's renderer draws it in the reply, where ChatGPT draws its cards. The design system lives in the renderer, not the model: the agent chooses *meaning*, the painter owns the pixels, so every figure is consistent and on-theme by construction. ([dark theme](docs/images/diagram-dark.png), [a Plot, light](docs/images/plot-light.png), [dark](docs/images/plot-dark.png))
+The agent emits a short, declarative call — `Plot("bar", data, options)`, `Diagram(spec)`, `Sim("spirograph", params)` — and the extension's renderer draws it in the reply, where ChatGPT draws its cards. The design system lives in the renderer, not the model: the agent chooses *meaning*, the painter owns the pixels, so every figure is consistent and on-theme by construction. ([dark theme](docs/images/story-dark.png), [the six semantic kinds](docs/images/palette-light.png), [a Plot](docs/images/plot-light.png))
 
 ## Install
 
@@ -40,6 +40,8 @@ Sim("spirograph", "{\"ring\":93,\"rolling\":36,\"pen\":88,\"speed\":60}")
 ```
 
 ## The design system
+
+![The six semantic kinds](docs/images/palette-light.png)
 
 Color carries meaning, not decoration:
 
