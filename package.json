@@ -15,7 +15,7 @@
       "blocks": [
         {
           "name": "Plot",
-          "description": "A chart of data: kind line|bar|area, data JSON {labels:[...], series:[{name,values:[...]}]}, options JSON {title,unit}",
+          "description": "A chart; kind line|bar|area; data/options are JSON strings (labels,series / title,unit), not objects",
           "args": ["kind", "data", "options"],
           "entry": "blocks/plot.html",
           "height": 260,
@@ -23,7 +23,7 @@
         },
         {
           "name": "Diagram",
-          "description": "A boxes-and-arrows diagram: nodes {id,label,sub,kind,emphasized}, edges {from,to,label,muted}, direction row|column",
+          "description": "A boxes-and-arrows diagram; its JSON spec (nodes, edges, direction) is one string, not an object",
           "args": ["spec"],
           "entry": "blocks/diagram.html",
           "height": 220,
@@ -31,7 +31,7 @@
         },
         {
           "name": "Sim",
-          "description": "An interactive simulation: kind cosine|spirograph|compound-interest, params JSON seeds sliders, controls recompute live",
+          "description": "An interactive simulation; kind cosine|spirograph|compound-interest; params is a JSON string, not an object",
           "args": ["kind", "params"],
           "entry": "blocks/sim.html",
           "height": 300,

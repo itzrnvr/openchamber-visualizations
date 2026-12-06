@@ -5,7 +5,7 @@ description: Use before drawing any inline visual — diagram, chart, or interac
 
 # Drawing visuals in replies
 
-Three components draw themselves inline in a normal openui-lang block: `Diagram`, `Plot`, `Sim`. All arguments are strings; JSON arguments must be written as escaped JSON inside the string (`{\"id\":\"a\"}`). Nothing external loads: everything renders in the frame.
+Three components draw themselves inline in a normal openui-lang block: `Diagram`, `Plot`, `Sim`. All arguments are strings; JSON arguments must be written as escaped JSON inside the string (`{\"id\":\"a\"}`). An object literal such as `Diagram({...})` is not a string argument: on a host that enforces the signature the block is refused before it draws. Nothing external loads: everything renders in the frame.
 
 ## Pick the component
 
@@ -16,6 +16,10 @@ Three components draw themselves inline in a normal openui-lang block: `Diagram`
 One point per component; several may share a `Stack`. If a sentence explains it in fewer words than a visual, write the sentence.
 
 ## Diagram: color carries meaning
+
+Write the whole spec as one JSON string, with the inner quotes escaped:
+
+    d = Diagram("{\"direction\":\"row\",\"nodes\":[{\"id\":\"fetch\",\"label\":\"Fetch\"},{\"id\":\"train\",\"label\":\"Train\",\"kind\":\"success\"}],\"edges\":[{\"from\":\"fetch\",\"to\":\"train\",\"label\":\"then\"}]}")
 
 `kind` on a node:
 

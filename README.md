@@ -70,10 +70,10 @@ To make all agents visual-literate even in sessions that never load the skill, a
 
 ```md
 ## Inline visuals (Visualizations extension)
-- `Plot(kind, data, options)` — named numbers: line|area for one continuous series, bar for discrete comparisons; data JSON {labels, series:[{name,values}]}, options JSON {title,unit}.
-- `Diagram(spec)` — flows, mechanisms, architectures: nodes {id,label,sub,kind,emphasized}, edges {from,to,label,muted}, direction row|column; `kind` carries meaning (neutral baseline, transform mechanism, alt alternative, success outcome, warning risk, danger error); one `emphasized` node max; `muted` edges for secondary flows; 3–6 nodes reads best.
-- `Sim(kind, params)` — live parameters the reader can move (cosine, spirograph, compound-interest); params JSON seeds the sliders.
-- Beyond a quick figure, read the bundled `viz` skill first; never present invented numbers as measurements.
+- `Plot(kind, data, options)` — named numbers: line|area for one continuous series, bar for discrete comparisons; `data` and `options` are JSON strings: data `{labels, series:[{name,values}]}`, options `{title,unit}`.
+- `Diagram(spec)` — flows, mechanisms, architectures; `spec` is one JSON string: nodes `{id,label,sub,kind,emphasized}`, edges `{from,to,label,muted}`, direction `row|column`. `kind` carries meaning (neutral baseline, transform mechanism, alt alternative, success outcome, warning risk, danger error); one `emphasized` node max; `muted` edges for secondary flows; 3–6 nodes reads best.
+- `Sim(kind, params)` — live parameters the reader can move (cosine, spirograph, compound-interest); `params` is a JSON string that seeds the sliders.
+- Every argument is a string; a JSON object literal is not one. Beyond a quick figure, read the bundled `viz` skill first; never present invented numbers as measurements.
 ```
 
 ## Development
