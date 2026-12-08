@@ -32,11 +32,12 @@ Write the whole spec as one JSON string, with the inner quotes escaped:
 
 Use the meanings, not the hues, when deciding: pick `kind` by the node's role in the argument. Prefer a mostly-neutral diagram with two or three colored nodes over coloring everything.
 
-- `emphasized: true` on the one node the argument is about — it draws heavier and bolder. At most one per diagram.
-- `sub` — a short second line under the label, tinted like the box; use it for the node's role, not repetition.
-- `muted: true` on secondary-flow edges — at 65% opacity; the main line of reasoning stays full-contrast.
-- Label edges with the relationship (`ships`, `fails`, `reads from`), not with restated node names.
+- `emphasized: true` on the one node the argument is about — a firmer edge and a heavier title. At most one per diagram.
+- `sub` — a short second line under the label, in muted text; use it for the node's role, not repetition. Keep it under about 35 characters so it stays on one line in a wide box.
+- `muted: true` on secondary-flow edges — a lighter arrow and label; the main line of reasoning stays full-contrast.
+- Label edges with the relationship (`ships`, `fails`, `reads from`), not with restated node names. One to three words: a long label takes room from the boxes.
 - 3 to 6 nodes reads best; 8 is the limit. Name nodes as steps or roles (`Fix lands`, `Quota out`), not single nouns.
+- You choose the nodes and edges; the renderer places them. It sizes each box to its text, breaks a row where the fewest arrows cross, keeps two boxes that point at each other together, arcs a returning arrow under the row, and runs a long loop down the margin. `direction` is `row` for a flow or `column` for a single stack; leave it out unless the column reads better.
 
 ## Plot
 

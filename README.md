@@ -2,9 +2,9 @@
 
 ChatGPT-style interactive visualizations, drawn **inline inside chat replies** — a `Plot`, a `Diagram`, and a live `Sim`, each a sandboxed openui-lang block your agent can call in any session.
 
-![Diagram blocks, light theme](docs/images/story-light.png)
+![A six-step flow with a loop back from CHECK to EDIT, drawn at the width of a desktop reply](docs/images/gates-light.png)
 
-The agent emits a short, declarative call — `Plot("bar", data, options)`, `Diagram(spec)`, `Sim("spirograph", params)` — and the extension's renderer draws it in the reply, where ChatGPT draws its cards. The design system lives in the renderer, not the model: the agent chooses *meaning*, the painter owns the pixels, so every figure is consistent and on-theme by construction. ([dark theme](docs/images/story-dark.png), [the six semantic kinds](docs/images/palette-light.png), [a Plot](docs/images/plot-light.png))
+The agent emits a short, declarative call — `Plot("bar", data, options)`, `Diagram(spec)`, `Sim("spirograph", params)` — and the extension's renderer draws it in the reply, where ChatGPT draws its cards. The design system lives in the renderer, not the model: the agent chooses *meaning*, the painter owns the pixels, so every figure is consistent and on-theme by construction. ([dark theme](docs/images/gates-dark.png), [a diagram on one row](docs/images/story-light.png), [the six semantic kinds](docs/images/palette-light.png), [a Plot](docs/images/plot-light.png))
 
 ## Install
 
@@ -54,10 +54,18 @@ Color carries meaning, not decoration:
 | `warning` | amber | uncertainty, instability, risk |
 | `danger` | red | errors, wrong turns, the thing to avoid |
 
-- `emphasized: true` on the one node the argument is about — heavier stroke, richer fill, bolder title.
-- `sub` — a short second line under the label, tinted like the box.
-- `muted: true` on secondary-flow edges — 65% opacity.
-- Thin strokes (1.5px), fills at 12% opacity, small exact labels — matched from real production diagrams, and every color is a theme token with a fallback, so light and dark both stay correct. A renderer can't drift the way a per-reply style guide can.
+- `emphasized: true` on the one node the argument is about — a firmer edge, a fuller tint, a heavier title.
+- `sub` — a short second line under the label, in the theme's muted text. It wraps to two lines before it is ever cut.
+- `muted: true` on secondary-flow edges — a lighter arrow and label.
+
+The renderer does the layout, so the agent never positions anything:
+
+- A box is as wide as its text. A row of boxes breaks where the fewest arrows have to cross the break, and two boxes that point at each other stay together when a row can still hold them.
+- Text wraps at spaces, after hyphens, and a label never has a word cut in two. An edge label sits over its arrow with room reserved for it, so it never lands on a box.
+- An arrow that goes back arcs under its row; one that skips a box arcs over it. A change of rows turns a corner, and a loop across several rows runs down the margin instead of through a box.
+- Everything takes its colour from the theme: a thin edge in the kind's colour at 46%, a fill at 7%, text in the theme's own foreground and muted colours. Teal and indigo follow light and dark; green, amber and red are the theme's status colours.
+
+The result is the same at every width: a desktop reply, a narrow panel or a phone.
 
 ## Agents learn it automatically
 
@@ -84,7 +92,10 @@ bun test                                # logic + render tests (happy-dom)
 bunx openchamber-guest-bundle blocks/diagram.ts blocks/diagram.js   # rebuild one page
 bunx openchamber-guest-check            # package validation
 bun scripts/export-shots.ts             # export standalone HTML for screenshots
+bun scripts/preview.ts /tmp/viz-preview && node scripts/shoot.mjs /tmp/viz-preview   # real-browser screenshots, light and dark, desktop and phone
 ```
+
+`node scripts/shoot.mjs` needs Playwright's `playwright-core` and Google Chrome; set `PLAYWRIGHT_CORE` to the module's path if it is not the one `npx @playwright/mcp` installs.
 
 `lib/` holds the pure renderers (model, layout, draw), `blocks/` the sandboxed page entries, `test/` the suites. Built `.js` bundles are committed, because installing never builds.
 

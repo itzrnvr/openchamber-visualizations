@@ -128,6 +128,10 @@ const VIZ_CSS = `
   --viz-c4: var(--chart-4, var(--status-info, #0284c7));
   --viz-c5: var(--chart-5, var(--status-error, #dc2626));
   --viz-c6: var(--chart-6, #8b5cf6);
+  --viz-transform: #0d9488;
+  --viz-transform: light-dark(#0d8577, #4cc2b1);
+  --viz-alt: #8b5cf6;
+  --viz-alt: light-dark(#6a58e6, #a79bff);
 }
 
 #root {
@@ -563,38 +567,91 @@ const VIZ_CSS = `
   overflow: visible;
 }
 
-.viz-node {
-  fill: var(--viz-elevated);
-  stroke: var(--viz-border);
-  stroke-width: 1;
+.viz-diagram-frame {
+  position: relative;
 }
 
-.viz-node-label {
-  fill: var(--viz-fg);
-  font-family: var(--font-sans, inherit);
-  font-size: 11px;
-  font-weight: 500;
+/* An arrow and its head take one colour, so a muted link fades as a whole. */
+.viz-link {
+  --viz-link: color-mix(in srgb, var(--oc-fg, currentColor) 38%, transparent);
+}
+
+.viz-link[data-muted] {
+  --viz-link: color-mix(in srgb, var(--oc-fg, currentColor) 19%, transparent);
 }
 
 .viz-edge {
-  stroke: var(--viz-muted);
-  stroke-width: 1.2;
   fill: none;
+  stroke: var(--viz-link);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .viz-arrow-head {
-  fill: var(--viz-fg);
-  opacity: 0.85;
+  fill: var(--viz-link);
+  stroke: var(--viz-link);
+  stroke-width: 1;
+  stroke-linejoin: round;
 }
 
-.viz-edge-pill {
-  fill: var(--viz-bg);
-}
-
-.viz-edge-label {
-  fill: var(--viz-muted);
+.viz-text {
   font-family: var(--font-sans, inherit);
-  font-size: 10px;
+}
+
+.viz-text-label {
+  fill: var(--oc-fg, currentColor);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.006em;
+}
+
+.viz-text-sub {
+  fill: var(--oc-muted, #71717a);
+  font-size: 11px;
+  font-weight: 450;
+}
+
+.viz-text-edge {
+  fill: color-mix(in srgb, var(--oc-fg, currentColor) 55%, var(--oc-muted, #71717a));
+  font-size: 10.5px;
+  font-weight: 450;
+}
+
+.viz-link[data-muted] .viz-text-edge {
+  fill: color-mix(in srgb, var(--oc-muted, #71717a) 75%, transparent);
+}
+
+/* A box carries its kind as a thin tinted edge and a faint fill; the text stays in the theme's own colours. */
+.viz-node {
+  --viz-kind: var(--oc-fg, currentColor);
+}
+
+.viz-node[data-kind="transform"] { --viz-kind: var(--viz-transform, #0d9488); }
+.viz-node[data-kind="alt"] { --viz-kind: var(--viz-alt, #8b5cf6); }
+.viz-node[data-kind="success"] { --viz-kind: var(--oc-success, var(--status-success, #16a34a)); }
+.viz-node[data-kind="warning"] { --viz-kind: var(--oc-warning, var(--status-warning, #d97706)); }
+.viz-node[data-kind="danger"] { --viz-kind: var(--oc-error, var(--status-error, #dc2626)); }
+
+.viz-node-box {
+  fill: color-mix(in srgb, var(--viz-kind) 7%, transparent);
+  stroke: color-mix(in srgb, var(--viz-kind) 46%, transparent);
+  stroke-width: 1;
+}
+
+.viz-node[data-kind="neutral"] .viz-node-box {
+  fill: color-mix(in srgb, var(--viz-kind) 4%, transparent);
+  stroke: color-mix(in srgb, var(--viz-kind) 17%, transparent);
+}
+
+.viz-node[data-emphasized] .viz-node-box {
+  fill: color-mix(in srgb, var(--viz-kind) 14%, transparent);
+  stroke: color-mix(in srgb, var(--viz-kind) 92%, transparent);
+  stroke-width: 1.5;
+}
+
+.viz-text-label[data-strong] {
+  font-weight: 650;
 }
 
 .viz-note {

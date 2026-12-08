@@ -80,7 +80,7 @@ for (const part of parts) {
   mount.setAttribute('style', 'padding:28px;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif;');
   Object.defineProperty(mount, 'clientWidth', { get: () => WIDTH });
   body.append(mount);
-  part.render(mount);
+  part.render(mount as unknown as HTMLElement);
   const head = [...document.head.childNodes].map((node) => node.toString()).join('');
   const html = `<!doctype html><html><head><meta charset="utf-8">${head}</head><body style="margin:0">${body.innerHTML}</body></html>`;
   await Bun.write(`docs/export/${part.id}.html`, html);

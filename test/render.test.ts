@@ -72,7 +72,7 @@ describe('rendering in a DOM', () => {
     expect(root.textContent).not.toContain(broken.slice(0, 81));
   });
 
-  test('Diagram draws five boxes and warns about an unknown edge node', () => {
+  test('Diagram draws five boxes, four arrows, and warns about an unknown edge node', () => {
     const root = mount();
     renderDiagram(root, {
       spec: JSON.stringify({
@@ -85,11 +85,37 @@ describe('rendering in a DOM', () => {
       }),
     });
 
-    expect(root.querySelectorAll('svg rect.viz-node').length).toBe(5);
-    expect(root.querySelectorAll('svg line.viz-edge').length).toBe(1);
+    expect(root.querySelectorAll('svg rect.viz-node-box').length).toBe(5);
+    expect(root.querySelectorAll('svg path.viz-edge').length).toBe(1);
     expect(root.querySelectorAll('svg polygon.viz-arrow-head').length).toBe(1);
+    expect(root.textContent).toContain('HTTP');
     expect(root.textContent).toContain('missing');
     expect(root.querySelector('[data-tone="warning"]')).not.toBeNull();
+    const chart = root.querySelector('svg.viz-diagram');
+    expect(chart?.getAttribute('viewBox')).toMatch(/^0 0 \d+ \d+$/);
+  });
+
+  test('Diagram turns a broken argument into a badge with the first 80 characters', () => {
+    const root = mount();
+    const broken = `{not json ${'x'.repeat(120)}`;
+    renderDiagram(root, { spec: broken });
+
+    expect(root.querySelector('svg')).toBeNull();
+    expect(root.textContent).toContain(broken.slice(0, 80));
+    expect(root.textContent).not.toContain(broken.slice(0, 81));
+  });
+
+  test('Diagram draws a box that has no sub line shorter than one that has', () => {
+    const root = mount();
+    renderDiagram(root, {
+      spec: JSON.stringify({
+        direction: 'column',
+        nodes: [{ id: 'a', label: 'Plain' }, { id: 'b', label: 'With sub', sub: 'a second line' }],
+        edges: [{ from: 'a', to: 'b', label: 'then' }],
+      }),
+    });
+    const heights = [...root.querySelectorAll('svg rect.viz-node-box')].map((el) => Number(el.getAttribute('height')));
+    expect(heights[0]!).toBeLessThan(heights[1]!);
   });
 
   test('Cosine redraws its value when the slider moves', () => {
@@ -164,20 +190,22 @@ test('Diagram kinds tint boxes, sub lines render, and emphasis shows', () => {
       ],
       edges: [
         { from: 'a', to: 'b', label: 'tries', muted: true },
-        { from: 'a', to: 'c', label: 'yields' },
+        { from: 'b', to: 'c', label: 'yields' },
       ],
     }),
   });
 
-  const styles = [...root.querySelectorAll('svg rect.viz-node')].map((el) => el.getAttribute('style') ?? '');
-  expect(styles.some((style) => style.includes('--viz-transform'))).toBe(true);
-  expect(styles.some((style) => style.includes('--viz-alt'))).toBe(true);
-  expect(styles.some((style) => style.includes('--viz-c2'))).toBe(true);
-  expect(styles[0]).toContain('stroke-width:2');
-  expect(styles[0]).toContain('fill-opacity:0.16');
-  expect(styles.every((style, at) => at === 0 || !style.includes('stroke-width:2'))).toBe(true);
-  expect(root.querySelectorAll('rect.viz-edge-pill').length).toBe(0);
+  const kinds = [...root.querySelectorAll('svg g.viz-node')].map((el) => el.getAttribute('data-kind'));
+  expect(kinds).toEqual(['transform', 'alt', 'success']);
+  expect(root.querySelectorAll('svg g.viz-node[data-emphasized]').length).toBe(1);
+  expect(root.querySelector('svg text.viz-text-label[data-strong]')?.textContent).toBe('Transform');
   expect(root.textContent).toContain('the mechanism');
-  const mutedLine = [...root.querySelectorAll('svg line.viz-edge')].map((el) => el.getAttribute('style') ?? '').find((style) => style.includes('opacity:0.65'));
-  expect(mutedLine).toBeDefined();
+
+  const links = [...root.querySelectorAll('svg g.viz-link')];
+  expect(links).toHaveLength(2);
+  expect(links[0]!.hasAttribute('data-muted')).toBe(true);
+  expect(links[1]!.hasAttribute('data-muted')).toBe(false);
+  // A label sits over its arrow, as text inside the arrow's group so it fades with it.
+  expect(links[1]!.querySelector('text.viz-text-edge')?.textContent).toBe('yields');
+  expect(links[0]!.querySelector('path.viz-edge')?.getAttribute('d')).toMatch(/^M[\d.-]+ [\d.-]+/);
 });
