@@ -37,7 +37,7 @@ Use the meanings, not the hues, when deciding: pick `kind` by the node's role in
 - `muted: true` on secondary-flow edges — a lighter arrow and label; the main line of reasoning stays full-contrast.
 - Label edges with the relationship (`ships`, `fails`, `reads from`), not with restated node names. One to three words: a long label takes room from the boxes.
 - 3 to 6 nodes reads best; 8 is the limit. Name nodes as steps or roles (`Fix lands`, `Quota out`), not single nouns.
-- You choose the nodes and edges; the renderer places them. It sizes each box to its text, breaks a row where the fewest arrows cross, keeps two boxes that point at each other together, arcs a returning arrow under the row, and runs a long loop down the margin. `direction` is `row` for a flow or `column` for a single stack; leave it out unless the column reads better.
+- You choose the nodes and edges; the renderer places them. It sizes each box to its text, breaks a row where the fewest arrows cross, keeps two boxes that point at each other together, arcs a returning arrow under the row, gives every arrow that crosses a gap between rows its own track, and sends a loop back to the first box around the outside. `direction` is `row` for a flow or `column` for a single stack; leave it out unless the column reads better.
 
 ## Plot
 

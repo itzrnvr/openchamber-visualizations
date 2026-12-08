@@ -62,15 +62,18 @@ export interface DiagramBox {
 
 /**
  * How an arrow travels. `over` and `under` arc above or below one row. An
- * elbow turns a corner from one row into the next; a jump curves through the
- * space between two rows without stopping at the row's end. A side arc swings
- * around the outside of a column, and a bus runs down the margin when boxes
- * stand in the way of an arc.
+ * elbow turns a corner from one row into the next at the row's end; a jump
+ * does the same between two boxes further in. Each runs on its own track in
+ * the space between the rows. A side arc swings around the outside of a
+ * column, and a bus runs down the margin when boxes stand in the way of an arc.
+ * A rim loop goes back to the first box the long way: up the margin, over the
+ * top row, and down into the box.
  */
 export type ArrowShape =
   | 'straight' | 'over' | 'under'
   | 'elbow-down' | 'elbow-up'
   | 'jump-down' | 'jump-up'
+  | 'rim-right'
   | 'side-left' | 'side-right'
   | 'bus-left' | 'bus-right';
 
@@ -86,6 +89,8 @@ export interface DiagramArrow {
   tipY: number;
   /** Degrees. 0 points right, 90 points down. */
   tipAngle: number;
+  /** The height of the straight middle stretch, for an arrow that runs through a lane or over the top row. */
+  runY?: number;
   /** The arrow's label, one entry per line, placed and ready to draw. */
   labels: DiagramText[];
 }
@@ -369,6 +374,15 @@ const BREAK = { row: 2.5, lone: 1.5, ragged: 0.6, wrapLabel: 0.5, wrapSub: 0.25,
 const ARC = { base: 13, step: 11, maxLevel: 3, labelMax: 110 };
 const EDGE_LABEL = { max: 92, pad: 16 };
 const ELBOW_RADIUS = 7;
+/**
+ * Room per track in a lane. A track with a label under it needs room for the line, the label and a little air
+ * before the next track: about 14 to the label's base, 3 for a letter's tail, and 3 more.
+ */
+const TRACK_SPACE = { plain: 12, labelled: 20 };
+/** How far apart two rails part when they meet the same side of one box. */
+const JOIN_GAP = 14;
+/** A rim loop runs this far above the top row's arcs, and each nested one this much further. */
+const RIM = { gap: 14, step: 12 };
 
 interface Link {
   from: number;
@@ -601,6 +615,10 @@ function classify(links: Link[], byNode: Placed[], rows: Placed[][]): ArrowShape
       return link.to > link.from ? 'over' : 'under';
     }
     const step = link.to - link.from;
+    // A long way back to the first box of the top row: around the outside and over the top, where nothing else runs.
+    if (step < 0 && target.row === 0 && outermost(target, 'left') && centerX(source) - centerX(target) > (source.w + target.w) / 2 + 20) {
+      return 'rim-right';
+    }
     if (Math.abs(step) === 1) {
       if (stacked) return 'straight';
       return step > 0 ? 'elbow-down' : 'elbow-up';
@@ -621,7 +639,7 @@ function classify(links: Link[], byNode: Placed[], rows: Placed[][]): ArrowShape
   return shapes;
 }
 
-const onSide = (shape: ArrowShape, side: Side): boolean => shape === `side-${side}` || shape === `bus-${side}`;
+const onSide = (shape: ArrowShape, side: Side): boolean => shape === `side-${side}` || shape === `bus-${side}` || shape === `rim-${side}`;
 
 /**
  * A path of straight stretches with rounded corners. It stops `trim` short of
@@ -719,6 +737,91 @@ interface Lane {
   bottom: number;
 }
 
+/** One straight run through a lane, with the upright stretches that join it to the rows on either side. */
+interface LaneUser {
+  at: number;
+  lane: number;
+  /** x of the upright that joins the lane's top edge to the run, when there is one. */
+  upper?: number;
+  /** x of the upright that joins the run to the lane's bottom edge, when there is one. */
+  lower?: number;
+  /** Where the run leaves its first box and enters its last. */
+  sx: number;
+  tx: number;
+  /** The run's extent, left to right. */
+  x1: number;
+  x2: number;
+  /** The arrow's label lies over the run, so the run needs room on that side. */
+  labelled: boolean;
+  /** The run's height, and whether it is the topmost track of its lane. Both are set once the rows are placed. */
+  y: number;
+  topmost: boolean;
+}
+
+/**
+ * Where an arrow meets a box by an upright stretch: the first or last stretch of a rail, a bus or a rim loop, or
+ * either end of a plain upright arrow. The lane it faces is the gap between two rows that the stretch runs into,
+ * or -1 above the top row.
+ */
+interface Join {
+  /** The arrow it belongs to. */
+  at: number;
+  lane: number;
+  /** Whether the arrow leaves its box by this stretch or enters the box by it. */
+  leaves: boolean;
+  /** Its place among the arrows that share a line: one that leaves toward the left, then one that enters, then one that leaves toward the right. */
+  rank: number;
+  /** The x of the stretch. */
+  x: number;
+}
+
+/**
+ * How many times two runs cross, given that `above` is the higher of the two. A run meets the lane's top edge by an
+ * upright that comes down to it, and the bottom edge by one that leaves it going down.
+ */
+function crossings(above: LaneUser, below: LaneUser): number {
+  const inside = (x: number | undefined, user: LaneUser): boolean => x !== undefined && x > user.x1 + 0.5 && x < user.x2 - 0.5;
+  return (inside(below.upper, above) ? 1 : 0) + (inside(above.lower, below) ? 1 : 0);
+}
+
+/**
+ * The order of the runs in one lane, top to bottom: the one with the fewest crossings. When two orders tie the first
+ * stays, and it puts a run that comes down from above before one that comes up from below.
+ */
+function orderLane(users: LaneUser[]): LaneUser[] {
+  const total = (order: LaneUser[]): number => {
+    let sum = 0;
+    for (let at = 0; at < order.length; at += 1) {
+      for (let next = at + 1; next < order.length; next += 1) sum += crossings(order[at]!, order[next]!);
+    }
+    return sum;
+  };
+  const rank = (user: LaneUser): number => (user.lower === undefined ? 0 : user.upper === undefined ? 2 : 1);
+  const best = [...users].sort((a, b) => rank(a) - rank(b) || a.x1 + a.x2 - (b.x1 + b.x2));
+  if (users.length < 2 || users.length > 6) return best;
+  // Every ordering, by Heap's algorithm, until one has no crossing at all.
+  let fewest = total(best);
+  const order = [...users];
+  const seen = new Array(users.length).fill(0);
+  for (let at = 0; at < order.length && fewest > 0;) {
+    if (seen[at]! < at) {
+      const other = at % 2 ? seen[at]! : 0;
+      [order[at], order[other]] = [order[other]!, order[at]!];
+      const count = total(order);
+      if (count < fewest) {
+        fewest = count;
+        best.splice(0, best.length, ...order);
+      }
+      seen[at]! += 1;
+      at = 0;
+    } else {
+      seen[at] = 0;
+      at += 1;
+    }
+  }
+  return best;
+}
+
 export function buildDiagramModel(spec: DiagramSpec, width: number, options: { measure?: Measure } = {}): DiagramModel {
   const measure = options.measure ?? estimateMeasure;
   const diagramWidth = Math.max(220, Math.floor(width));
@@ -758,7 +861,8 @@ export function buildDiagramModel(spec: DiagramSpec, width: number, options: { m
     let margin = 44;
     arcs.forEach((arc, at) => {
       margin = Math.max(margin, 44 + 10 * (levels[at] ?? 0));
-      if (!arc.label || shapes[links.indexOf(arc)]?.startsWith('bus')) return;
+      // Only a side arc carries its label out in the margin.
+      if (!arc.label || !shapes[links.indexOf(arc)]?.startsWith('side')) return;
       const label = Math.min(measure(arc.label, 'edge'), EDGE_LABEL.max);
       margin = Math.max(margin, arcApex(sideBulge(levels[at] ?? 0)) + label + 16);
     });
@@ -801,10 +905,135 @@ export function buildDiagramModel(spec: DiagramSpec, width: number, options: { m
     }
   });
 
+  // ---- Lanes ---------------------------------------------------------------------------------
+  // An arrow that crosses exactly one row boundary runs through the lane below the row it leaves, on a track of its own.
+  const isRail = (shape: ArrowShape): boolean => shape.startsWith('elbow') || shape.startsWith('jump');
+  // Two boxes almost one above the other are joined by a plain upright arrow.
+  const upright = (link: Link): boolean => Math.abs(centerX(byNode[link.from]!) - centerX(byNode[link.to]!)) < ELBOW_RADIUS * 2;
+
+  // Each arrow's label, wrapped to the room its shape gives it.
+  const labelInfo = links.map((link, at) => {
+    const shape = shapes[at]!;
+    const along = shape === 'straight' || shape.startsWith('side') || shape.startsWith('bus') || shape.startsWith('rim') || isRail(shape);
+    const lines = link.label ? wrapText(link.label, along ? EDGE_LABEL.max : ARC.labelMax, measure, 'edge') : [];
+    return { lines, width: lines.reduce((most, line) => Math.max(most, measure(line, 'edge')), 0) };
+  });
+
+  const levelOnSide = (side: Side): Map<Link, number> => {
+    const arcs = links.filter((_, at) => onSide(shapes[at]!, side));
+    const levels = nestLevels(arcs);
+    return new Map(arcs.map((arc, at) => [arc, levels[at] ?? 0]));
+  };
+  const sideLevels = { left: levelOnSide('left'), right: levelOnSide('right') };
+  const marginXFor = (side: Side, level: number): number => (side === 'right' ? diagramWidth - right / 2 + 10 * level : left / 2 - 10 * level);
+
+  // Where each arrow meets its boxes by an upright stretch.
+  const joins = new Map<number, { from?: Join; to?: Join }>();
+  const facing = new Map<number, Join[]>();
+  const meet = (at: number, box: Placed, lane: number, leaves: boolean, rank: number): Join => {
+    const join: Join = { at, lane, leaves, rank, x: centerX(box) };
+    facing.set(lane, [...(facing.get(lane) ?? []), join]);
+    return join;
+  };
+  links.forEach((link, at) => {
+    const source = byNode[link.from]!;
+    const target = byNode[link.to]!;
+    const shape = shapes[at]!;
+    // A stretch that leaves a box takes the side it runs to; one that enters takes what is left.
+    const runsRight = shape.endsWith('right') ? true : shape.endsWith('left') ? false : centerX(target) >= centerX(source);
+    const leaves = (row: number): Join => meet(at, source, row, true, runsRight ? 2 : 0);
+    const enters = (row: number): Join => meet(at, target, row, false, 1);
+    // Every rail meets its boxes this way. So does a plain upright arrow, which crosses the whole gap.
+    if (isRail(shape) || (shape === 'straight' && source.row !== target.row)) {
+      // An arrow that leaves downward faces the gap below its row; one that leaves upward faces the gap above.
+      const downward = source.row < target.row;
+      joins.set(at, { from: downward ? leaves(source.row) : leaves(source.row - 1), to: downward ? enters(target.row - 1) : enters(target.row) });
+    } else if (shape === 'bus-right') {
+      joins.set(at, { from: leaves(source.row), to: enters(target.row - 1) });
+    } else if (shape === 'bus-left') {
+      joins.set(at, { from: leaves(source.row - 1), to: enters(target.row) });
+    } else if (shape === 'rim-right') {
+      // It comes down into the box from above the top row. It leaves by the side of its box, or through the lane above the row.
+      joins.set(at, { ...(rows[source.row]?.at(-1) === source ? {} : { from: leaves(source.row - 1) }), to: enters(-1) });
+    }
+  });
+  // Stretches that share a line in one gap would lie on top of each other, so the arrows part. One that comes within a
+  // part's width of the next is taken to share its line. Both ends of one arrow move by the same amount, so a plain
+  // upright arrow stays as straight as it was.
+  for (const group of facing.values()) {
+    let line: Join[] = [];
+    const part = (): void => {
+      const arrows = [...new Set(line.map((join) => join.at))];
+      if (arrows.length < 2) return;
+      // An arrow takes its place by the stretch it leaves by, when it has one.
+      const place = (arrow: number): number => line.find((join) => join.at === arrow && join.leaves)?.rank ?? 1;
+      [...arrows].sort((a, b) => place(a) - place(b)).forEach((arrow, at) => {
+        for (const join of line) if (join.at === arrow) join.x += (at - (arrows.length - 1) / 2) * JOIN_GAP;
+      });
+    };
+    for (const join of [...group].sort((a, b) => a.x - b.x)) {
+      if (line.length > 0 && join.x - line.at(-1)!.x >= JOIN_GAP) {
+        part();
+        line = [];
+      }
+      line.push(join);
+    }
+    part();
+  }
+
+  // What runs through each lane: the rails, and the turn a bus or a rim loop makes at each of its ends.
+  const users: LaneUser[] = [];
+  const through = (at: number, laneIndex: number, from: number, to: number, join: { upper?: number; lower?: number }, labelled = false): void => {
+    users.push({ at, lane: laneIndex, sx: from, tx: to, x1: Math.min(from, to), x2: Math.max(from, to), ...join, labelled, y: 0, topmost: false });
+  };
+  links.forEach((link, at) => {
+    const source = byNode[link.from]!;
+    const target = byNode[link.to]!;
+    const shape = shapes[at]!;
+    const join = joins.get(at);
+    if (!join) return;
+    const from = join.from?.x ?? centerX(source);
+    const to = join.to?.x ?? centerX(target);
+    if (isRail(shape) && !upright(link)) {
+      const down = shape.endsWith('down');
+      // The label lies over the run when there is one and the run is long enough to hold it.
+      const { lines, width } = labelInfo[at]!;
+      through(at, down ? source.row : target.row, from, to, down ? { upper: from, lower: to } : { upper: to, lower: from }, lines.length > 0 && Math.abs(to - from) >= width + 16);
+    } else if (shape === 'bus-right' || shape === 'bus-left') {
+      const side: Side = shape === 'bus-right' ? 'right' : 'left';
+      const marginX = marginXFor(side, sideLevels[side].get(link) ?? 0);
+      if (side === 'right') {
+        through(at, source.row, from, marginX, { upper: from });
+        through(at, target.row - 1, to, marginX, { lower: to });
+      } else {
+        through(at, source.row - 1, from, marginX, { lower: from });
+        through(at, target.row, to, marginX, { upper: to });
+      }
+    } else if (join.from) {
+      // A rim loop that leaves through the lane above its row.
+      through(at, source.row - 1, from, marginXFor('right', sideLevels.right.get(link) ?? 0), { lower: from });
+    }
+  });
+
+  // A rim loop runs over the top row, above anything the row's own arcs need.
+  const rimBase = topBand[0]!;
+  links.forEach((link, at) => {
+    if (shapes[at] !== 'rim-right') return;
+    const lines = labelInfo[at]!.lines.length;
+    topBand[0] = Math.max(topBand[0]!, Math.ceil(rimBase + RIM.gap + RIM.step * (sideLevels.right.get(link) ?? 0) + (lines ? 20 + (lines - 1) * TEXT.edge.line : 0)));
+  });
+
+  // A lane holds one track per run through it, with room for a label over a track.
+  const laneExtra = rows.map((_, row) => {
+    const inLane = users.filter((user) => user.lane === row);
+    if (inLane.length === 0) return 0;
+    return Math.max(0, Math.ceil((inLane.length + 1) * (inLane.some((user) => user.labelled) ? TRACK_SPACE.labelled : TRACK_SPACE.plain) - GAP.row));
+  });
+
   let cursor = EDGE_PAD;
   rows.forEach((rowBoxes, row) => {
     for (const box of rowBoxes) box.y = cursor + topBand[row]!;
-    cursor += topBand[row]! + (rowBoxes[0]?.h ?? 0) + bottomBand[row]! + GAP.row;
+    cursor += topBand[row]! + (rowBoxes[0]?.h ?? 0) + bottomBand[row]! + GAP.row + laneExtra[row]!;
   });
   const height = Math.round(cursor - GAP.row + EDGE_PAD);
 
@@ -813,6 +1042,15 @@ export function buildDiagramModel(spec: DiagramSpec, width: number, options: { m
     top: rows[row]![0]!.y + rows[row]![0]!.h + bottomBand[row]!,
     bottom: rows[row + 1]![0]!.y - topBand[row + 1]!,
   });
+  rows.slice(0, -1).forEach((_, row) => {
+    const { top, bottom } = lane(row);
+    const ordered = orderLane(users.filter((user) => user.lane === row));
+    ordered.forEach((user, at) => {
+      user.y = top + (bottom - top) * ((at + 1) / (ordered.length + 1));
+      user.topmost = at === 0;
+    });
+  });
+  const track = (at: number, laneIndex: number): LaneUser | undefined => users.find((user) => user.at === at && user.lane === laneIndex);
 
   // ---- Text ---------------------------------------------------------------------------------
   const texts: DiagramText[] = [];
@@ -833,13 +1071,6 @@ export function buildDiagramModel(spec: DiagramSpec, width: number, options: { m
   }
 
   // ---- Arrows -------------------------------------------------------------------------------
-  const levelOnSide = (side: Side): Map<Link, number> => {
-    const arcs = links.filter((_, at) => onSide(shapes[at]!, side));
-    const levels = nestLevels(arcs);
-    return new Map(arcs.map((arc, at) => [arc, levels[at] ?? 0]));
-  };
-  const sideLevels = { left: levelOnSide('left'), right: levelOnSide('right') };
-
   const arrows: DiagramArrow[] = links.map((link, at) => {
     const source = byNode[link.from]!;
     const target = byNode[link.to]!;
@@ -848,8 +1079,7 @@ export function buildDiagramModel(spec: DiagramSpec, width: number, options: { m
     const tx = centerX(target);
     const sy = centerY(source);
     const ty = centerY(target);
-    const along = shape === 'straight' || shape.startsWith('side') || shape.startsWith('bus') || shape.startsWith('jump');
-    const labelLines = link.label ? wrapText(link.label, along ? EDGE_LABEL.max : ARC.labelMax, measure, 'edge') : [];
+    const { lines: labelLines, width: labelWidth } = labelInfo[at]!;
     const lines = labelLines.length;
     // Three ways to place a label's lines: over a line, under one, or beside one.
     const stack = (x: number, y: number, anchor: DiagramText['anchor'], rotate?: number): DiagramText[] => labelLines.map((text, line) => ({
@@ -858,12 +1088,12 @@ export function buildDiagramModel(spec: DiagramSpec, width: number, options: { m
     const above = (y: number): number => y - 6 - (lines - 1) * TEXT.edge.line;
     const below = (y: number): number => y + baseline('edge') + 4;
     const beside = (y: number): number => y + baseline('edge') - TEXT.edge.line / 2 - ((lines - 1) * TEXT.edge.line) / 2;
-    const labelWidth = labelLines.reduce((most, line) => Math.max(most, measure(line, 'edge')), 0);
 
     let d = '';
     let tipX = 0;
     let tipY = 0;
     let tipAngle = 0;
+    let runY: number | undefined;
     let labels: DiagramText[] = [];
 
     if (shape === 'straight' && source.row === target.row) {
@@ -872,15 +1102,22 @@ export function buildDiagramModel(spec: DiagramSpec, width: number, options: { m
       tipY = sy;
       d = `M${round(startX)} ${round(sy)}H${round(tipX - HEAD.length)}`;
       labels = stack((startX + tipX) / 2, above(sy), 'middle');
-    } else if (shape === 'straight') {
-      // Stacked boxes: a short upright arrow. The two may sit a few pixels apart, so it may lean a little.
-      const startY = source.y + source.h + 1;
-      tipX = tx;
-      tipY = target.y - 1;
-      const angle = Math.atan2(tipY - startY, tipX - sx);
+    } else if (shape === 'straight' || (isRail(shape) && upright(link))) {
+      // One box almost straight above the other: a plain upright arrow, leaning a little if they sit a few pixels apart
+      // or another arrow pushed it sideways.
+      const down = source.row < target.row;
+      const join = joins.get(at)!;
+      const startX = join.from!.x;
+      const endX = join.to!.x;
+      const startY = down ? source.y + source.h + 1 : source.y - 1;
+      tipX = endX;
+      tipY = down ? target.y - 1 : target.y + target.h + 1;
+      const angle = Math.atan2(tipY - startY, tipX - startX);
       tipAngle = (angle * 180) / Math.PI;
-      d = `M${round(sx)} ${round(startY)}L${round(tipX - Math.cos(angle) * HEAD.length)} ${round(tipY - Math.sin(angle) * HEAD.length)}`;
-      labels = stack(Math.max(sx, tx) + 8, beside((startY + tipY) / 2), 'start');
+      d = `M${round(startX)} ${round(startY)}L${round(tipX - Math.cos(angle) * HEAD.length)} ${round(tipY - Math.sin(angle) * HEAD.length)}`;
+      // Beside the arrow, on the right when the label fits there and on the left otherwise.
+      const right = diagramWidth - (Math.max(startX, endX) + 8) >= labelWidth;
+      labels = stack(right ? Math.max(startX, endX) + 8 : Math.min(startX, endX) - 8, beside((startY + tipY) / 2), right ? 'start' : 'end');
     } else if (shape === 'over' || shape === 'under') {
       const rise = arcRise(levelOf.get(link) ?? 0);
       const over = shape === 'over';
@@ -891,46 +1128,48 @@ export function buildDiagramModel(spec: DiagramSpec, width: number, options: { m
       tipAngle = over ? 90 : 270;
       d = `M${round(sx)} ${round(startY)} ${splitCubicEnd([sx, startY], [sx, bend], [tx, bend], [tx, tipY], HEAD.length)}`;
       labels = stack((sx + tx) / 2, over ? above(startY - arcApex(rise)) : below(startY + arcApex(rise)), 'middle');
-    } else if (shape === 'elbow-down' || shape === 'elbow-up') {
-      const down = shape === 'elbow-down';
-      const row = down ? source.row : target.row;
-      const space = lane(row);
-      // Two elbows at one row boundary share its lane: the downward one runs high, the upward one low.
-      const boundary = [Math.min(link.from, link.to), Math.max(link.from, link.to)].join();
-      const both = links.some((other, otherAt) => otherAt !== at && [Math.min(other.from, other.to), Math.max(other.from, other.to)].join() === boundary);
-      const runY = space.top + (space.bottom - space.top) * (both ? (down ? 0.4 : 0.72) : 0.5);
+    } else if (isRail(shape)) {
+      // Through the lane: out of the side of one box, along its track, into the side of the other.
+      const down = shape.endsWith('down');
+      const rail = track(at, down ? source.row : target.row)!;
+      runY = rail.y;
+      // The two ends sit on the box centres, or a few pixels apart from another rail that meets the same side.
+      const startX = rail.sx;
+      const endX = rail.tx;
       const startY = down ? source.y + source.h + 1 : source.y - 1;
-      tipX = tx;
+      tipX = endX;
       tipY = down ? target.y - 1 : target.y + target.h + 1;
       tipAngle = down ? 90 : 270;
-      d = roundedPath([[sx, startY], [sx, runY], [tx, runY], [tx, tipY]], ELBOW_RADIUS, HEAD.length);
-      const run = Math.abs(tx - sx);
-      if (lines && run >= labelWidth + 16) {
-        labels = stack((sx + tx) / 2, above(runY), 'middle');
+      d = roundedPath([[startX, startY], [startX, runY], [endX, runY], [endX, tipY]], ELBOW_RADIUS, HEAD.length);
+      const span = Math.abs(endX - startX);
+      if (lines && span >= labelWidth + 16) {
+        // Over the track. The topmost track has its label above it; the others have it below, clear of the track above.
+        labels = stack((startX + endX) / 2, rail.topmost ? above(runY) : below(runY), 'middle');
       } else if (lines) {
-        // Beside the first upright stretch, on the side the run leaves free.
-        const toRight = tx >= sx;
-        labels = stack(sx + (toRight ? -8 : 8), beside((startY + runY) / 2), toRight ? 'end' : 'start');
+        // Beside the first upright stretch: on the side the run leaves free, or the side with room when there is no run.
+        const leftRoom = startX - 8;
+        const rightRoom = diagramWidth - (startX + 8);
+        const wantRight = span > 0 ? endX >= startX : rightRoom >= leftRoom;
+        const right = (wantRight ? rightRoom : leftRoom) >= labelWidth ? wantRight : !wantRight;
+        labels = stack(startX + (right ? 8 : -8), beside((startY + runY) / 2), right ? 'start' : 'end');
       }
-    } else if (shape === 'jump-down' || shape === 'jump-up') {
-      // A curve through the lane that joins two boxes of neighbouring rows without crossing a box.
-      const down = shape === 'jump-down';
-      const space = lane(down ? source.row : target.row);
-      const startY = down ? source.y + source.h + 1 : source.y - 1;
-      tipX = tx;
-      tipY = down ? target.y - 1 : target.y + target.h + 1;
-      tipAngle = down ? 90 : 270;
-      // The curve is flat where it crosses the lane; keep that stretch in the outer third, clear of an elbow's middle.
-      const travel = down ? space.top + (space.bottom - space.top) * 0.3 : space.bottom - (space.bottom - space.top) * 0.3;
-      const first = startY + (travel - startY) * 0.9;
-      const second = 2 * (travel - (startY + tipY) / 8) / 0.75 - first;
-      d = `M${round(sx)} ${round(startY)} ${splitCubicEnd([sx, startY], [sx, first], [tx, second], [tx, tipY], HEAD.length)}`;
-      if (lines) {
-        // Beside the last upright stretch, over the box it enters.
-        const room = diagramWidth - (tx + 8);
-        const toRight = room >= labelWidth;
-        labels = stack(tx + (toRight ? 8 : -8), beside(tipY + (down ? -13 : 13)), toRight ? 'start' : 'end');
-      }
+    } else if (shape === 'rim-right') {
+      // Around the outside: up the right margin, over the top row, and down into the box.
+      const level = sideLevels.right.get(link) ?? 0;
+      const marginX = marginXFor('right', level);
+      runY = rows[0]![0]!.y - rimBase - RIM.gap - RIM.step * level;
+      tipY = target.y - 1;
+      tipAngle = 90;
+      const join = joins.get(at)!;
+      const endX = join.to!.x;
+      tipX = endX;
+      // A box at the end of its row leaves by its side; one with a neighbour turns through the lane above the row.
+      const jog = join.from ? track(at, source.row - 1) : undefined;
+      const startX = join.from?.x ?? 0;
+      d = jog && join.from
+        ? roundedPath([[startX, source.y - 1], [startX, jog.y], [marginX, jog.y], [marginX, runY], [endX, runY], [endX, tipY]], ELBOW_RADIUS, HEAD.length)
+        : roundedPath([[source.x + source.w + 1, sy], [marginX, sy], [marginX, runY], [endX, runY], [endX, tipY]], ELBOW_RADIUS, HEAD.length);
+      labels = stack((marginX + endX) / 2, above(runY), 'middle');
     } else if (shape === 'side-left' || shape === 'side-right') {
       const side: Side = shape === 'side-left' ? 'left' : 'right';
       const leftSide = side === 'left';
@@ -946,24 +1185,23 @@ export function buildDiagramModel(spec: DiagramSpec, width: number, options: { m
         labels = stack(x, beside((sy + ty) / 2), leftSide ? 'end' : 'start');
       }
     } else {
-      // A bus: down the margin, in the lanes at each end, around every box in between.
+      // A bus: down the margin, turning through the lanes at each end, around every box in between.
       const down = shape === 'bus-right';
       const side: Side = down ? 'right' : 'left';
       const level = sideLevels[side].get(link) ?? 0;
+      const marginX = marginXFor(side, level);
       // An upward bus leaves through the lane above its own row and arrives through the lane under the target's.
-      const leave = lane(down ? source.row : source.row - 1);
-      const arrive = lane(down ? target.row - 1 : target.row);
-      const yA = down ? leave.top + (leave.bottom - leave.top) * 0.3 : leave.bottom - (leave.bottom - leave.top) * 0.3;
-      const yB = down ? arrive.bottom - (arrive.bottom - arrive.top) * 0.3 : arrive.top + (arrive.bottom - arrive.top) * 0.3;
-      const marginX = down ? diagramWidth - right / 2 + 10 * level : left / 2 - 10 * level;
+      const leave = track(at, down ? source.row : source.row - 1)!;
+      const arrive = track(at, down ? target.row - 1 : target.row)!;
+      const join = joins.get(at)!;
       const startY = down ? source.y + source.h + 1 : source.y - 1;
-      tipX = tx;
+      tipX = join.to!.x;
       tipY = down ? target.y - 1 : target.y + target.h + 1;
       tipAngle = down ? 90 : 270;
-      d = roundedPath([[sx, startY], [sx, yA], [marginX, yA], [marginX, yB], [tx, yB], [tx, tipY]], ELBOW_RADIUS, HEAD.length);
+      d = roundedPath([[join.from!.x, startY], [join.from!.x, leave.y], [marginX, leave.y], [marginX, arrive.y], [tipX, arrive.y], [tipX, tipY]], ELBOW_RADIUS, HEAD.length);
       if (lines) {
         // The label runs along the upright stretch in the margin.
-        const mid = (yA + yB) / 2;
+        const mid = (leave.y + arrive.y) / 2;
         labels = labelLines.map((text, line) => ({
           text, x: round(marginX + (down ? 4 + line * TEXT.edge.line : -4 - line * TEXT.edge.line)), y: round(mid),
           anchor: 'middle' as const, style: 'edge' as const, rotate: down ? 90 : -90,
@@ -981,6 +1219,7 @@ export function buildDiagramModel(spec: DiagramSpec, width: number, options: { m
       tipX: round(tipX),
       tipY: round(tipY),
       tipAngle,
+      ...(runY === undefined ? {} : { runY: round(runY) }),
       labels,
     };
   });

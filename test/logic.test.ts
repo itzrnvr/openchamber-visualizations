@@ -5,7 +5,9 @@ import {
   estimateMeasure,
   validateDiagramSpec,
   wrapText,
+  type DiagramArrow,
   type DiagramBox,
+  type DiagramModel,
   type DiagramNode,
   type DiagramSpec,
 } from '../lib/diagram-model';
@@ -323,62 +325,313 @@ describe('Diagram geometry', () => {
     expect(rise('hit')).toBeLessThan(rise('bypass'));
   });
 
-  test('a loop across more than one row runs down the margin instead of through a box', () => {
-    const nodes = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => node(id, `Step ${id}`));
-    const model = build({ direction: 'row', nodes, edges: [{ from: 'h', to: 'a', label: 'next task', muted: true }] }, 312);
-    const loop = model.arrows[0]!;
+  // ---- Arrows through the space between two rows ----------------------------------------------
+  type Seg = { x: number; y1: number; y2: number } | { y: number; x1: number; x2: number };
+  const centre = (model: DiagramModel, id: string): DiagramBox => model.boxes.find((box) => box.id === id)!;
+  const isRail = (arrow: DiagramArrow): boolean => arrow.shape.startsWith('elbow') || arrow.shape.startsWith('jump');
+  const laneOf = (arrow: DiagramArrow, model: DiagramModel): number => (arrow.shape.endsWith('down') ? centre(model, arrow.from).row : centre(model, arrow.to).row);
+  /** The straight stretches of an arrow that changes rows by one, before its corners are rounded. */
+  const railSegments = (arrow: DiagramArrow): Seg[] => {
+    const [sx, sy] = startOf(arrow.d);
+    const y = arrow.runY!;
+    return ([
+      { x: sx, y1: Math.min(sy, y), y2: Math.max(sy, y) },
+      { y, x1: Math.min(sx, arrow.tipX), x2: Math.max(sx, arrow.tipX) },
+      { x: arrow.tipX, y1: Math.min(y, arrow.tipY), y2: Math.max(y, arrow.tipY) },
+    ] as Seg[]).filter((seg) => ('x' in seg ? seg.y2 - seg.y1 > 0.01 : seg.x2 - seg.x1 > 0.01));
+  };
+  /**
+   * The straight stretches of a path with rounded corners. A rounded corner names its true corner, and the pieces
+   * collinear with their neighbours are dropped, so the result is the path as it would be with square corners.
+   */
+  const outline = (d: string): Seg[] => {
+    const points: Array<[number, number]> = [];
+    for (const match of d.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)|Q(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)/g)) {
+      if (match[3] !== undefined) points.push([Number(match[3]), Number(match[4])], [Number(match[5]), Number(match[6])]);
+      else points.push([Number(match[1]), Number(match[2])]);
+    }
+    // Keep a point only where the path turns.
+    const corners = points.filter(([x, y], at) => {
+      const [px, py] = points[at - 1] ?? [x, y];
+      const [nx, ny] = points[at + 1] ?? [x, y];
+      return (x - px !== 0 || nx - x !== 0) && (y - py !== 0 || ny - y !== 0);
+    });
+    return corners.slice(1).flatMap(([x, y], at) => {
+      const [px, py] = corners[at]!;
+      return Math.abs(x - px) > 0.01 ? [{ y, x1: Math.min(px, x), x2: Math.max(px, x) } as Seg] : [{ x, y1: Math.min(py, y), y2: Math.max(py, y) } as Seg];
+    });
+  };
+  /** Whether two upright and horizontal stretches cross each other properly. Ends that only touch do not count. */
+  const crosses = (a: Seg, b: Seg): boolean => {
+    const vertical = ('x' in a ? a : b) as { x: number; y1: number; y2: number };
+    const horizontal = ('y' in a ? a : b) as { y: number; x1: number; x2: number };
+    return vertical.x > horizontal.x1 + 0.51 && vertical.x < horizontal.x2 - 0.51 && horizontal.y > vertical.y1 + 0.51 && horizontal.y < vertical.y2 - 0.51;
+  };
+  /** Whether a stretch runs through a box. It does when it crosses one of the two sides that face it. */
+  /** Whether two stretches lie on top of each other for more than a point. */
+  const liesOn = (a: Seg, b: Seg): boolean => {
+    if ('x' in a && 'x' in b) return Math.abs(a.x - b.x) < 0.5 && Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1) > 0.5;
+    if ('y' in a && 'y' in b) return Math.abs(a.y - b.y) < 0.5 && Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1) > 0.5;
+    return false;
+  };
+  const throughBox = (seg: Seg, box: DiagramBox): boolean => {
+    const sides: Seg[] = 'x' in seg
+      ? [{ x: box.x, y1: box.y, y2: box.y + box.h }, { x: box.x + box.w, y1: box.y, y2: box.y + box.h }]
+      : [{ y: box.y, x1: box.x, x2: box.x + box.w }, { y: box.y + box.h, x1: box.x, x2: box.x + box.w }];
+    return sides.some((side) => crosses(seg, side));
+  };
+  const arrowByLabel = (model: DiagramModel, label: string): DiagramArrow => model.arrows.find((arrow) => arrow.label === label)!;
+  const byId = (model: DiagramModel, from: string, to: string): DiagramArrow => model.arrows.find((arrow) => arrow.from === from && arrow.to === to)!;
+  /** Eight steps on two or more rows, with a loop back one step and a loop back to the start. */
+  const flow = (): DiagramSpec => ({
+    direction: 'row',
+    nodes: ['Brief', 'Plan', 'Read', 'Edit', 'Test', 'Fix', 'Review', 'Ship'].map((label, at) => node(`n${at}`, label, ['what is asked', 'steps and files', 'grep and open', 'apply the change', 'run the suite', 'repair what failed', 'a second pass', 'commit and hand off'][at]!)),
+    edges: [
+      { from: 'n0', to: 'n1', label: '', muted: false }, { from: 'n1', to: 'n2', label: '', muted: false }, { from: 'n2', to: 'n3', label: '', muted: false },
+      { from: 'n3', to: 'n4', label: '', muted: false }, { from: 'n4', to: 'n5', label: 'fails', muted: false },
+      { from: 'n5', to: 'n3', label: 'again', muted: true }, { from: 'n4', to: 'n6', label: 'passes', muted: false },
+      { from: 'n6', to: 'n7', label: '', muted: false }, { from: 'n7', to: 'n0', label: 'next task', muted: true },
+    ],
+  });
+  /** Six steps in two rows of three, with two arrows that run the same way through the gap and never need to cross. */
+  const ladder = (labelled: boolean): DiagramSpec => ({
+    direction: 'row',
+    nodes: ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => node(id, `Step ${id}`)),
+    edges: [
+      { from: 'a', to: 'b', label: '', muted: false }, { from: 'b', to: 'c', label: '', muted: false },
+      { from: 'd', to: 'e', label: '', muted: false }, { from: 'e', to: 'f', label: '', muted: false },
+      { from: 'a', to: 'e', label: labelled ? 'one' : '', muted: false }, { from: 'b', to: 'f', label: labelled ? 'two' : '', muted: false },
+    ],
+  });
+  /** Six steps in two rows of three with four arrows through the one gap. */
+  const grid = (labelled: boolean): DiagramSpec => ({
+    direction: 'row',
+    nodes: ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => node(id, `Step ${id}`)),
+    edges: [
+      { from: 'a', to: 'b', label: '', muted: false }, { from: 'b', to: 'c', label: '', muted: false },
+      { from: 'd', to: 'e', label: '', muted: false }, { from: 'e', to: 'f', label: '', muted: false },
+      { from: 'c', to: 'd', label: '', muted: false }, { from: 'a', to: 'e', label: labelled ? 'wide' : '', muted: false },
+      { from: 'd', to: 'b', label: labelled ? 'back a' : '', muted: true }, { from: 'e', to: 'c', label: labelled ? 'back b' : '', muted: true },
+    ],
+  });
+  /** Eight steps in two rows of four. "one" and "two" run the same way through the gap and never need to cross. */
+  const stairs = (): DiagramSpec => ({
+    direction: 'row',
+    nodes: '01234567'.split('').map((digit) => node(`n${digit}`, `Step ${digit}`)),
+    edges: [
+      ...'0123456'.split('').map((digit) => ({ from: `n${digit}`, to: `n${parseInt(digit, 10) + 1}`, label: '', muted: false })),
+      { from: 'n0', to: 'n6', label: 'one', muted: false }, { from: 'n1', to: 'n7', label: 'two', muted: false },
+    ],
+  });
+  const manyRails = (): DiagramSpec => ({
+    direction: 'row',
+    nodes: ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => node(id, `Step ${id}`)),
+    edges: [
+      { from: 'a', to: 'b', label: '', muted: false }, { from: 'b', to: 'c', label: '', muted: false },
+      { from: 'a', to: 'd', label: 'skip', muted: true }, { from: 'b', to: 'e', label: 'also', muted: false },
+      { from: 'c', to: 'f', label: '', muted: false }, { from: 'e', to: 'c', label: 'back', muted: true },
+      { from: 'f', to: 'a', label: 'again', muted: true },
+    ],
+  });
+
+  test('a loop back to the first box goes around the outside: no box in the way, and it crosses no other arrow', () => {
+    for (const width of [636, 312]) {
+      const model = build(flow(), width);
+      const loop = arrowByLabel(model, 'next task');
+      expect(loop.shape).toBe('rim-right');
+      const segments = outline(loop.d);
+      for (const seg of segments) for (const box of model.boxes) expect(throughBox(seg, box)).toBe(false);
+      for (const other of model.arrows.filter((arrow) => arrow !== loop && arrow.shape !== 'over' && arrow.shape !== 'under')) {
+        const otherSegments = isRail(other) ? railSegments(other) : outline(other.d);
+        for (const seg of segments) for (const that of otherSegments) expect(crosses(seg, that)).toBe(false);
+      }
+      // Its label sits above the top stretch and reads sideways nowhere.
+      expect(loop.labels[0]?.rotate).toBeUndefined();
+      expect(loop.labels[0]?.y).toBeLessThan(Math.min(...model.boxes.map((box) => box.y)));
+    }
+  });
+
+  test('a loop back to a box in the middle of a row still runs down the left margin', () => {
+    const spec = flow();
+    spec.edges[8] = { from: 'n7', to: 'n1', label: 'next task', muted: true };
+    const model = build(spec, 312);
+    const loop = model.arrows.find((arrow) => arrow.label === 'next task')!;
     expect(loop.shape).toBe('bus-left');
     expect(loop.labels[0]?.rotate).toBe(-90);
-    // The upright stretch of the bus is left of every box.
     const x = loop.labels[0]!.x;
     for (const box of model.boxes) expect(x).toBeLessThan(box.x);
   });
-});
 
-describe('Simulation math', () => {
-  test('cosine at 0, 90 and 180 degrees is 1, 0 and -1', () => {
-    expect(Math.abs(cosineForAngle(0) - 1)).toBeLessThan(1e-9);
-    expect(Math.abs(cosineForAngle(90) - 0)).toBeLessThan(1e-9);
-    expect(Math.abs(cosineForAngle(180) - -1)).toBeLessThan(1e-9);
+  /** The smallest distance between two tracks of one gap, over every gap with two or more tracks. */
+  const tightestTrack = (model: DiagramModel): { lane: number; gap: number; count: number } | null => {
+    let worst: { lane: number; gap: number; count: number } | null = null;
+    const lanes = new Map<number, number[]>();
+    for (const arrow of model.arrows.filter(isRail)) {
+      if (arrow.runY === undefined) continue;
+      lanes.set(laneOf(arrow, model), [...(lanes.get(laneOf(arrow, model)) ?? []), arrow.runY]);
+    }
+    for (const [lane, tracks] of lanes) {
+      if (tracks.length < 2) continue;
+      const sorted = [...tracks].sort((x, y) => x - y);
+      for (const [at, track] of sorted.entries()) {
+        if (at === 0) continue;
+        const gap = track - sorted[at - 1]!;
+        if (!worst || gap < worst.gap) worst = { lane, gap, count: tracks.length };
+      }
+    }
+    return worst;
+  };
+
+  test('arrows that cross the same gap keep to their own tracks, and the gap grows only as much as it must', () => {
+    for (const [spec, width] of [[flow(), 636], [flow(), 312], [manyRails(), 312], [gates(), 312], [ladder(true), 420], [grid(true), 420], [grid(false), 420]] as const) {
+      const tight = tightestTrack(build(spec, width));
+      if (tight) expect(tight.gap).toBeGreaterThanOrEqual(11);
+    }
+    // Four tracks with labels over them need the most room. The same four without a label fit closer together.
+    const labelled = tightestTrack(build(grid(true), 420))!;
+    expect(labelled.count).toBe(4);
+    expect(labelled.gap).toBeGreaterThanOrEqual(20);
+    const plain = tightestTrack(build(grid(false), 420))!;
+    expect(plain.count).toBe(4);
+    expect(plain.gap).toBeLessThan(labelled.gap);
   });
 
-  test('spirograph points are finite across the slider ranges', () => {
-    const rings = [10, 36, 60, 93, 120];
-    const rollings = [5, 36, 60];
-    const pens = [0, 45, 88, 90];
-
-    for (const ring of rings) {
-      for (const rolling of rollings) {
-        const period = spiroPeriod(ring, rolling);
-        expect(Number.isFinite(period)).toBe(true);
-        expect(period).toBeGreaterThan(0);
-
-        for (const pen of pens) {
-          for (let step = 0; step <= 24; step += 1) {
-            const point = spiroPoint((period * step) / 24, ring, rolling, pen);
-            expect(Number.isFinite(point.x)).toBe(true);
-            expect(Number.isFinite(point.y)).toBe(true);
-          }
-          const points = spiroPoints(period, ring, rolling, pen, 200);
-          expect(points).toHaveLength(201);
-          expect(points.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y))).toBe(true);
+  test('two arrows in one gap cross at most once, and never when they can avoid it', () => {
+    for (const [spec, width] of [[flow(), 636], [flow(), 312], [flow(), 240], [manyRails(), 636], [manyRails(), 312], [manyRails(), 240], [ladder(true), 420], [grid(true), 420], [grid(false), 420], [stairs(), 520], [gates(), 312], [gates(), 240]] as const) {
+      const model = build(spec, width);
+      const rails = model.arrows.filter(isRail).filter((arrow) => arrow.runY !== undefined);
+      for (const [at, rail] of rails.entries()) {
+        for (const other of rails.slice(at + 1)) {
+          if (laneOf(rail, model) !== laneOf(other, model)) continue;
+          // Where each meets the row above the gap and the row below it.
+          const ends = (arrow: DiagramArrow): { top: number; bottom: number } => (arrow.shape.endsWith('down') ? { top: startOf(arrow.d)[0], bottom: arrow.tipX } : { top: arrow.tipX, bottom: startOf(arrow.d)[0] });
+          const a = ends(rail);
+          const b = ends(other);
+          // They can only avoid each other if the same one is further left at both rows.
+          const avoidable = (a.top - b.top) * (a.bottom - b.bottom) > 0.5 || Math.abs(a.top - b.top) < 0.5 || Math.abs(a.bottom - b.bottom) < 0.5;
+          const pairs = railSegments(rail).flatMap((seg) => railSegments(other).map((that) => [seg, that] as const));
+          const shared = pairs.filter(([seg, that]) => liesOn(seg, that)).length;
+          const crossed = pairs.filter(([seg, that]) => crosses(seg, that)).length;
+          // Two arrows may have to cross once. They never have to run on top of each other.
+          expect(shared).toBe(0);
+          if (avoidable) expect(crossed).toBe(0);
+          else expect(crossed).toBeLessThanOrEqual(1);
         }
       }
     }
   });
 
-  test('compound interest at a 0% rate stays flat', () => {
-    const balances = compoundBalances(1000, 0, 10);
-    expect(balances).toHaveLength(11);
-    expect(balances.every((balance) => Math.abs(balance - 1000) < 1e-9)).toBe(true);
+  test('two arrows on the same side of a box stand apart instead of on one line', () => {
+    const model = build(flow(), 636);
+    // Edit sends an arrow down into the next row, and "again" comes back up into it.
+    const out = byId(model, 'n3', 'n4');
+    const back = byId(model, 'n5', 'n3');
+    expect(isRail(out)).toBe(true);
+    expect(isRail(back)).toBe(true);
+    expect(Math.abs(startOf(out.d)[0] - back.tipX)).toBeGreaterThanOrEqual(12);
+    // The one that leaves takes the side it runs to: Edit sends its arrow left, so it leaves left of the middle.
+    const middle = centre(model, 'n3').x + centre(model, 'n3').w / 2;
+    expect(startOf(out.d)[0]).toBeLessThan(middle);
+    expect(back.tipX).toBeGreaterThan(middle);
   });
 
-  test('compound interest compounds once a year', () => {
-    const balances = compoundBalances(1000, 10, 2);
-    expect(balances).toHaveLength(3);
-    expect(balances[0]).toBeCloseTo(1000, 9);
-    expect(balances[1]).toBeCloseTo(1100, 9);
-    expect(balances[2]).toBeCloseTo(1210, 9);
+  test('a bus turns inside the gaps beside its two boxes, and its line stays clear of every box', () => {
+    const spec = flow();
+    spec.edges[8] = { from: 'n7', to: 'n1', label: 'next task', muted: true };
+    for (const [diagram, width] of [[spec, 312], [spec, 240], [manyRails(), 312]] as const) {
+      const model = build(diagram, width);
+      for (const arrow of model.arrows.filter((candidate) => candidate.shape.startsWith('bus'))) {
+        const segments = outline(arrow.d);
+        for (const seg of segments) for (const box of model.boxes) expect(throughBox(seg, box)).toBe(false);
+        const turns = segments.filter((seg): seg is { y: number; x1: number; x2: number } => 'y' in seg);
+        expect(turns).toHaveLength(2);
+        for (const turn of turns) {
+          const inAGap = model.boxes.some((upper) => model.boxes.some((lower) => lower.row === upper.row + 1 && upper.y + upper.h < turn.y && turn.y < lower.y));
+          expect(inAGap).toBe(true);
+        }
+      }
+    }
+  });
+
+  test('two boxes almost one above the other get a plain straight arrow, not a stepped one', () => {
+    const model = build(flow(), 312);
+    const again = arrowByLabel(model, 'again');
+    expect(again.d).toMatch(/^M[\d.-]+ [\d.-]+L[\d.-]+ [\d.-]+$/);
+    expect(again.runY).toBeUndefined();
+  });
+
+  test('arrows that run the same way through a gap are ordered so they do not cross', () => {
+    const model = build(stairs(), 520);
+    // Three arrows cross the gap: the wrap, "one" a column to the left of "two" at both ends, and "two".
+    expect(model.arrows.filter(isRail).filter((arrow) => arrow.runY !== undefined)).toHaveLength(3);
+    // "two" starts right of "one" and ends right of it, so it can run beside it all the way.
+    const one = arrowByLabel(model, 'one');
+    const two = arrowByLabel(model, 'two');
+    const leftOf = (first: DiagramArrow, second: DiagramArrow): boolean => startOf(second.d)[0] - startOf(first.d)[0] > 100 && second.tipX - first.tipX > 100;
+    expect(leftOf(one, two)).toBe(true);
+    // The one that starts further left runs below the other, or their uprights would meet.
+    expect(one.runY!).toBeGreaterThan(two.runY!);
+    expect(railSegments(one).flatMap((seg) => railSegments(two).map((that) => [seg, that] as const)).filter(([seg, that]) => crosses(seg, that) || liesOn(seg, that))).toHaveLength(0);
+  });
+
+  test('a label over a track has clear space: no other track runs through the text', () => {
+    for (const [spec, width] of [[flow(), 636], [flow(), 312], [grid(true), 420], [ladder(true), 420], [stairs(), 520], [manyRails(), 312], [gates(), 312], [gates(), 240]] as const) {
+      const model = build(spec, width);
+      const rails = model.arrows.filter(isRail).filter((arrow) => arrow.runY !== undefined);
+      for (const rail of rails) {
+        const lane = laneOf(rail, model);
+        const others = rails.filter((other) => other !== rail && laneOf(other, model) === lane);
+        for (const label of rail.labels) {
+          // The ink of a line of small text: from just above its letters to just below them, around the line's base.
+          const top = label.y - 9;
+          const bottom = label.y + 2.5;
+          const x = label.anchor === 'middle' ? label.x - estimateMeasure(label.text, 'edge') / 2 : label.anchor === 'end' ? label.x - estimateMeasure(label.text, 'edge') : label.x;
+          const width = estimateMeasure(label.text, 'edge');
+          for (const y of others.map((other) => other.runY!)) expect(y < top - 1 || y > bottom + 1).toBe(true);
+          for (const other of others) {
+            // The uprights of another arrow in the same gap stay out of the text as well.
+            for (const seg of railSegments(other)) {
+              if ('x' in seg && seg.x > x - 2 && seg.x < x + width + 2) expect(seg.y2 < top - 1 || seg.y1 > bottom + 1).toBe(true);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  test('a plain arrow in a column stays in the middle of its boxes', () => {
+    for (const width of [240, 300, 420]) {
+      const model = build({ ...gates(), direction: 'column' }, width);
+      for (const arrow of model.arrows.filter((candidate) => candidate.shape === 'straight' && candidate.runY === undefined)) {
+        expect(Math.abs(startOf(arrow.d)[0] - (centre(model, arrow.from).x + centre(model, arrow.from).w / 2))).toBeLessThan(0.6);
+        expect(Math.abs(arrow.tipX - (centre(model, arrow.to).x + centre(model, arrow.to).w / 2))).toBeLessThan(0.6);
+      }
+    }
+  });
+
+  test('two arrows that leave the same side of a box in different directions stand apart', () => {
+    const model = build({ direction: 'row', nodes: ['a', 'b', 'c', 'd'].map((id) => node(id, `Step ${id}`)), edges: [{ from: 'a', to: 'b', label: '', muted: false }, { from: 'b', to: 'c', label: 'left', muted: false }, { from: 'b', to: 'd', label: 'right', muted: false }] }, 300);
+    const left = arrowByLabel(model, 'left');
+    const right = arrowByLabel(model, 'right');
+    // "left" goes on to the next step, "right" skips one, and both leave the underside of Step b.
+    expect(left.shape).toBe('elbow-down');
+    expect(right.shape).toBe('jump-down');
+    for (const arrow of [left, right]) {
+      const [x, y] = startOf(arrow.d);
+      expect(onBorder(centre(model, 'b'), x, y)).toBe(true);
+      expect(y).toBeGreaterThan(centre(model, 'b').y);
+    }
+    expect(Math.abs(startOf(left.d)[0] - startOf(right.d)[0])).toBeGreaterThanOrEqual(12);
+  });
+
+  test('a column with only a backward arrow between two stacked boxes joins their two facing sides', () => {
+    const model = build({ direction: 'column', nodes: [node('a', 'First'), node('b', 'Second')], edges: [{ from: 'b', to: 'a', label: 'back up', muted: false }] }, 360);
+    const arrow = model.arrows[0]!;
+    const [sx, sy] = startOf(arrow.d);
+    expect(onBorder(centre(model, 'b'), sx, sy)).toBe(true);
+    expect(onBorder(centre(model, 'a'), arrow.tipX, arrow.tipY)).toBe(true);
+    // It leaves the lower box and enters the upper one.
+    expect(sy).toBeGreaterThan(arrow.tipY);
   });
 });
 

@@ -62,7 +62,8 @@ The renderer does the layout, so the agent never positions anything:
 
 - A box is as wide as its text. A row of boxes breaks where the fewest arrows have to cross the break, and two boxes that point at each other stay together when a row can still hold them.
 - Text wraps at spaces, after hyphens, and a label never has a word cut in two. An edge label sits over its arrow with room reserved for it, so it never lands on a box.
-- An arrow that goes back arcs under its row; one that skips a box arcs over it. A change of rows turns a corner, and a loop across several rows runs down the margin instead of through a box.
+- An arrow that goes back arcs under its row; one that skips a box arcs over it. A change of rows turns a corner, and every arrow that crosses the same gap runs on its own track, ordered so that as few as possible cross. Two arrows that would share a line stand apart.
+- A loop back to the first box goes around the outside and over the top row, where it meets nothing. Two boxes almost one above the other are joined by a plain straight arrow.
 - Everything takes its colour from the theme: a thin edge in the kind's colour at 46%, a fill at 7%, text in the theme's own foreground and muted colours. Teal and indigo follow light and dark; green, amber and red are the theme's status colours.
 
 The result is the same at every width: a desktop reply, a narrow panel or a phone.
